@@ -28,6 +28,8 @@ uuid = { version = "1", features = ["v4", "serde"] }
 gcp_auth = "0.12"
 memory-stats = "1"
 ryu-js = "1"
+sysinfo = { version = "0.37.2", default-features = false, features = ["system", "network"] }
+fs2 = "0.4.3"
 
 [profile.release]
 lto = "thin"

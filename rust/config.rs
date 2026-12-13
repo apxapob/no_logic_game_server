@@ -18,6 +18,8 @@ impl Config {
             "allowedOrigins":["http://127.0.0.1:8081","http://localhost:8081"],"allowNoOrigin":true,
             "verboseLogs":false,"logDirectory":"./logs","logMaxBytes":1073741824,"logFileMaxBytes":16777216,
             "sessionDirectory":"./sessions","sessionMaxBytes":1073741824,"maxSessionBytes":16777216});
+        v["diagnosticsHtmlPath"] = json!("");
+        v["diagnosticsWsUrl"] = json!("");
         for (k, value) in v.as_object_mut().unwrap() {
             let env_key = k.chars().fold(String::new(), |mut s, c| {
                 if c.is_uppercase() {
@@ -111,6 +113,19 @@ impl Config {
             .any(|s| s != "tauri://localhost" && !re.is_match(s.as_str().unwrap()))
         {
             bail!("Invalid origins")
+        }
+        let endpoint = v["diagnosticsWsUrl"].as_str().unwrap();
+        if !v["diagnosticsHtmlPath"].as_str().unwrap().trim().is_empty() && !endpoint.is_empty() {
+            let url = reqwest::Url::parse(endpoint)?;
+            if !matches!(url.scheme(), "ws" | "wss")
+                || !url.username().is_empty()
+                || url.password().is_some()
+                || url.query().is_some()
+                || url.fragment().is_some()
+            {
+                bail!("Invalid DIAGNOSTICS_WS_URL")
+            }
+            v["diagnosticsWsUrl"] = json!(url.as_str());
         }
         let moderation_key = std::env::var("MODERATION_SIGNING_KEY").unwrap_or_default();
         if !moderation_key.is_empty()

@@ -102,8 +102,14 @@ impl Server {
             legacy_wake: Arc::new(tokio::sync::Notify::new()),
         })
     }
+    pub fn online(&self) -> usize {
+        self.players
+            .values()
+            .filter(|p| p.connection.is_some())
+            .count()
+    }
     pub fn stats(&self) -> Value {
-        json!({"accounts":self.players.len(),"online":self.players.values().filter(|p|p.connection.is_some()).count(),"rooms":self.rooms.len(),"pendingConnections":self.connections.values().filter(|c|c.player.is_none()).count()})
+        json!({"accounts":self.players.len(),"online":self.online(),"rooms":self.rooms.len(),"pendingConnections":self.connections.values().filter(|c|c.player.is_none()).count()})
     }
     pub fn connected(
         &mut self,

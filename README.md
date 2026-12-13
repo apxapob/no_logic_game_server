@@ -343,7 +343,7 @@ behind the saturated queue.
 ## Runtime and configuration
 
 The binary exposes `GET /healthz` with `{status,accounts,online,rooms,pendingConnections}`;
-other HTTP paths return 404 and the WebSocket path is `/`. Configure it with environment
+other HTTP paths return 404 and the game WebSocket path is `/`. Configure it with environment
 variables. SIGTERM on Unix, Ctrl+C, or `stop` on stdin initiates graceful shutdown.
 Multiple processes need separate ports and storage directories.
 
@@ -376,6 +376,8 @@ Options and matching environment variables (milliseconds unless noted):
 | allowedOrigins | ALLOWED_ORIGINS (CSV) | http://127.0.0.1:8081,http://localhost:8081 |
 | allowNoOrigin | ALLOW_NO_ORIGIN | true |
 | verboseLogs | VERBOSE_LOGS | false |
+| diagnosticsHtmlPath | DIAGNOSTICS_HTML_PATH | empty (dashboard disabled) |
+| diagnosticsWsUrl | DIAGNOSTICS_WS_URL | empty (same host, /diagnostics) |
 | moderationSigningKey | MODERATION_SIGNING_KEY | empty (profile report tickets disabled) |
 | logDirectory | LOG_DIRECTORY | ./logs |
 | logMaxBytes | LOG_MAX_BYTES | 1073741824 (1 GiB total) |
@@ -396,6 +398,69 @@ to finish. Silent connections that remain open are removed by the idle/heartbeat
 A late close from a replaced socket cannot remove the current session.
 
 See [deployment](docs/deployment.md) for TLS, origin and proxy limitations. No external deployment verification is implied.
+
+## Diagnostics dashboard
+
+Set `DIAGNOSTICS_HTML_PATH=/srv/relay-monitor/status.html` to enable both the
+sampler and the read-only WebSocket at `/diagnostics`. An unset, empty or
+whitespace-only path disables both. Use a dedicated writable directory per
+instance, separate from sessions and logs. The relay replaces the named file
+after the first sample, about once per hour and on graceful shutdown. It restores
+history from the previous HTML at startup. A crash can lose the current hour.
+Disabling diagnostics leaves the last published file in place.
+
+The HTML contains all scripts, styles and compressed history. A modern browser
+with DecompressionStream can open a copy offline. Reload the page to read a new
+snapshot. The **Сейчас** tab uses `ws(s)://<page-host>/diagnostics`, reconnects
+on disconnect and shows the latest minute. For a separate host or port set
+`DIAGNOSTICS_WS_URL=wss://relay.example.com/diagnostics` (public URL, no
+credentials, query or fragment). Include the page's full HTTP(S) origin in
+`ALLOWED_ORIGINS`, keeping existing game origins. File URLs open **История**
+by default. Browsers sending a null Origin cannot use the live feed.
+
+Only the owner serves the HTML. Example nginx locations inside the monitoring
+site's HTTPS server block, when the relay listens on loopback:
+
+```nginx
+location = /status.html {
+    alias /srv/relay-monitor/status.html;
+    default_type text/html;
+    add_header Cache-Control "no-cache";
+}
+location = /diagnostics {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+}
+```
+
+Apply the site's access restrictions to **both** locations. The stream
+shares the relay's connection limits and Origin checks, with no separate
+authentication. It exposes machine utilization but no accounts, room IDs or
+game messages. Observers do not join the game or count as pending players.
+
+One sample per second covers host-wide CPU, used RAM, free bytes on the
+filesystem containing the report, incoming and outgoing traffic over the
+host interfaces, and the same online player and room counts as `/healthz`.
+`accounts` in `/healthz` counts in-memory accounts only, including retained
+offline players. It does not enumerate saved accounts on disk.
+
+The live view shows bytes per second. Historical totals sum observed bytes
+in each direction and average other values by actual sample count. Missing
+samples do not contribute zeros. Each range has at most 86,400 time buckets,
+with a combined raw payload of about 24 MiB before compression:
+
+| Rolling range | Bucket width |
+|---|---|
+| 24 hours | 1 second |
+| 7 days | 7 seconds |
+| 30 days | 30 seconds |
+| 365 days | 365 seconds |
+
+Buckets expire when their first observation reaches the range limit. The
+page decompresses only the selected range. Hover over the chart or focus it
+and use the arrow keys to inspect individual observations.
 
 ## Detailed logs
 

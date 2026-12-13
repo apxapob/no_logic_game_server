@@ -1,5 +1,6 @@
 mod admission;
 mod config;
+mod dashboard;
 mod diagnostics;
 mod erasure;
 mod model;
@@ -107,6 +108,7 @@ async fn connection(
     cfg: Config,
     mut shutdown: watch::Receiver<bool>,
     _permit: Permit,
+    live: Option<watch::Receiver<String>>,
 ) -> Result<()> {
     tcp.set_nodelay(true)?;
     let deadline = Duration::from_millis(cfg.n("authTimeoutMs") as u64);
@@ -163,6 +165,8 @@ async fn connection(
     config.max_message_size = Some(cfg.n("maxPayloadBytes"));
     config.max_frame_size = Some(cfg.n("maxPayloadBytes"));
     config.write_buffer_size = 0;
+    let enabled = live.is_some();
+    let mut dashboard = false;
     let ws = tokio::time::timeout(
         deadline,
         accept_hdr_async_with_config(
@@ -170,7 +174,7 @@ async fn connection(
                 tcp,
                 prefix: std::io::Cursor::new(prefix),
             },
-            move |req: &Request, response: Response| {
+            |req: &Request, response: Response| {
                 let permitted = req
                     .headers()
                     .get("origin")
@@ -180,8 +184,9 @@ async fn connection(
                             .is_some_and(|s| origins.as_array().unwrap().contains(&json!(s)))
                     })
                     .unwrap_or(allow);
-                if req.uri() != "/" || !permitted {
-                    diagnostics.event("upgrade.rejected",json!({"reason":if req.uri()!="/"{"invalid_path"}else{"origin_not_allowed"}}));
+                dashboard = enabled && req.uri() == "/diagnostics";
+                if (!dashboard && req.uri() != "/") || !permitted {
+                    diagnostics.event("upgrade.rejected",json!({"reason":if !dashboard && req.uri()!="/"{"invalid_path"}else{"origin_not_allowed"}}));
                     return Err(tokio_tungstenite::tungstenite::http::Response::builder()
                         .status(403)
                         .body(None)
@@ -193,6 +198,9 @@ async fn connection(
         ),
     )
     .await??;
+    if dashboard {
+        return dashboard::stream(ws, live.unwrap(), shutdown, cfg.n("maxMessagesPerSecond")).await;
+    }
     let mut ws = ws;
     let (tx, mut rx) = mpsc::unbounded_channel();
     let queued = Arc::new(AtomicUsize::new(0));
@@ -347,6 +355,7 @@ async fn run() -> Result<()> {
         );
     }
     let (stop, mut stopped) = watch::channel(false);
+    let dashboard = dashboard::start(&cfg, s.clone(), stopped.clone());
     let udp_task = udp_socket
         .map(|socket| tokio::spawn(udp::run(socket, s.clone(), stopped.clone(), cfg.clone())));
     let admission = Arc::new(Mutex::new(Admission::default()));
@@ -453,7 +462,8 @@ async fn run() -> Result<()> {
                 let (tcp, addr) = accepted?;
                 if let Some(permit) = Admission::acquire(&admission, addr.ip().to_string(), &cfg) {
                     cid += 1;
-                    tasks.spawn(connection(tcp, cid, s.clone(), cfg.clone(), stopped.clone(), permit));
+                    let live = dashboard.as_ref().map(|(rx, _)| rx.clone());
+                    tasks.spawn(connection(tcp, cid, s.clone(), cfg.clone(), stopped.clone(), permit, live));
                 }
             }
         }
@@ -478,6 +488,9 @@ async fn run() -> Result<()> {
     )
     .await;
     tasks.abort_all();
+    if let Some((_, task)) = dashboard {
+        task.await?;
+    }
     let (done, stopped) = tokio::sync::oneshot::channel();
     apply(s, move |s| {
         let _ = done.send(s.stop());

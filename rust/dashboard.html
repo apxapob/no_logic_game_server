@@ -1,0 +1,340 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Диагностика · No Logic Game Server</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1019;--panel:#121b28;--line:#253245;--quiet:#97a9c1;--mint:#54e4c2}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:#eff5ff;font:15px/1.45 "Segoe UI",system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main,header>div{width:min(1220px,93%);margin:auto}
+header{border-bottom:1px solid var(--line);background:#0e1520}
+header>div,.bar,.brand,button,nav,h2,.legend,.stats,footer{display:flex;align-items:center}
+header>div,.bar,footer{justify-content:space-between;gap:14px;flex-wrap:wrap}
+header>div{min-height:68px;padding:12px 0}
+.brand{font-size:17px;font-weight:650;gap:12px;letter-spacing:-.4px}
+svg{fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;width:19px;height:19px}
+.brand svg{color:var(--mint);width:29px;height:29px}
+#status{display:flex;align-items:center;gap:9px;color:#ffbe72;font-size:14px}
+#status[data-ok=true]{color:var(--mint)}
+#status:before,.legend:before{content:"";height:8px;width:8px;background:currentColor;border-radius:50%}
+#status:before{box-shadow:0 0 0 4px color-mix(in srgb,currentColor 10%,transparent)}
+h1{font-size:clamp(25px,3vw,34px);line-height:1.15;letter-spacing:-1.1px;margin:0;font-weight:640}
+.top{margin:32px 0 12px}
+nav{gap:4px;background:#0e1520;border:1px solid var(--line);padding:4px;border-radius:12px}
+button{color:#adbed2;background:none;border:0;border-radius:8px;font:inherit;font-weight:550;cursor:pointer;gap:9px;padding:8px 17px;justify-content:center}
+button:hover{color:white;background:#1a2535}
+button[aria-pressed=true]{color:var(--mint);background:#183337}
+button:focus-visible,canvas:focus-visible{outline:2px solid var(--mint)}
+#ranges{padding:2px;font-size:14px}
+#ranges button{padding:5px 13px}
+#info,footer{font-size:14px;color:var(--quiet)}
+.sub{min-height:40px;margin-bottom:16px}
+#grid{display:grid;grid-template-columns:repeat(6,1fr);gap:16px}
+article{min-width:0;grid-column:span 2;border-radius:16px;background:var(--panel);border:1px solid var(--line);padding:21px 22px 14px}
+article.wide{grid-column:span 3}
+h2{font-size:16px;font-weight:580;margin:0;gap:10px;color:#dce7f7}
+h2 svg{color:var(--accent)}
+.stats{gap:9%;margin:12px 0 6px}
+.stats>div{min-width:0}
+b{font-size:clamp(28px,2.4vw,36px);font-weight:600;letter-spacing:-1px}
+small{font-size:16px;color:#adbed2;margin-left:6px;white-space:nowrap}
+.legend{gap:7px;font-size:14px;color:#b1c2d7}
+.legend:before{background:var(--ink)}
+.wide b{font-size:clamp(24px,2vw,30px)}
+.plot{position:relative}
+canvas{display:block;width:100%;height:clamp(146px,18vh,212px)}
+output{position:absolute;pointer-events:none;top:3px;background:#09101df5;border:1px solid #364860;box-shadow:0 6px 18px #0004;border-radius:8px;padding:8px 11px;font-size:13px;white-space:pre-line}
+footer{padding:18px 0 26px;font-size:13px}
+[hidden]{display:none!important}
+@media(max-width:950px){
+  #grid{grid-template-columns:repeat(2,1fr)}
+  article,article.wide{grid-column:span 1;padding:16px}
+  article:last-child{grid-column:span 2}
+  .stats{gap:5%}small{font-size:14px}
+}
+@media(max-width:730px){
+  #grid{grid-template-columns:1fr;gap:12px}article:last-child{grid-column:span 1}
+  header>div{gap:8px}.brand{font-size:15px}
+  .top{margin:22px 0 14px}nav{width:100%}button{padding:9px 4px;flex:1;font-size:14px}
+  .sub{gap:9px;min-height:0}#ranges button{padding:6px 2px}
+  #info{font-size:13px}canvas{height:136px}footer{gap:6px}
+}
+</style>
+</head>
+<body>
+<header><div>
+  <div class="brand"><svg viewBox="0 0 28 28"><path d="M2 8 14 2l12 6-12 6zM2 14l12 6 12-6M2 20l12 6 12-6"/></svg>No Logic Game Server</div>
+  <div id="status" role="status"></div>
+</div></header>
+<main>
+  <div class="bar top">
+    <h1>Диагностика сервера</h1>
+    <nav aria-label="Режим">
+      <button id="now"><svg viewBox="0 0 24 24"><path d="M2 12h5l4-9 4 18 3-9h4"/></svg>Сейчас</button>
+      <button id="past"><svg viewBox="0 0 24 24"><path d="M3 4v6h6M3.3 10a9 9 0 1 1 1 7M12 7v5l3 2"/></svg>История</button>
+    </nav>
+  </div>
+  <div class="bar sub">
+    <div id="info"></div>
+    <nav id="ranges" aria-label="Период" hidden>
+      <button>День</button><button>Неделя</button><button>Месяц</button><button>Год</button>
+    </nav>
+  </div>
+  <section id="grid" aria-label="Показатели"></section>
+  <footer><span id="note"></span><span id="zone"></span></footer>
+</main>
+<script>
+const latest = /*LATEST*/;
+const snapshotCapacity = /*CAPACITY*/;
+let capacity = snapshotCapacity;
+const endpoint = /*ENDPOINT*/;
+</script>
+<!--HISTORY-->
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const steps = [1,7,30,365];
+const names = ['Загрузка CPU','Занято памяти','Свободно на диске','Входящий','Исходящий','Игроки онлайн','Комнаты'];
+const inks = ['#54e4c2','#ad97ff','#66bbff','#59d9f9','#ffb76a','#54e4c2','#b79cff'];
+const cards = [
+  ['Загрузка процессора',[0],'M5 5h14v14H5zM9 9h6v6H9zM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3'],
+  ['Оперативная память',[1],'M2 5h20v12H2zM5 9v4m4-4v4m6-4v4m4-4v4M5 17v3m5-3v3m4-3v3m5-3v3'],
+  ['Свободно на диске',[2],'M2 13h20v7H2zM2 13l4-9h12l4 9M6 16.5h1m3 0h1'],
+  ['Сетевой трафик',[3,4],'M7 3v18l-5-5m5 5 5-5M17 21V3l-5 5m5-5 5 5'],
+  ['Игроки и комнаты',[5,6],'M2 21v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0M17 4a4 4 0 0 1 0 7m1 4q4 1 4 6']
+].map(([label,ids,path])=>{
+  const card = document.createElement('article');
+  const wide = ids.length>1;
+  if(wide) card.className='wide';
+  card.style.setProperty('--accent',inks[ids[0]]);
+  card.innerHTML='<h2><svg viewBox="0 0 24 24"><path d="'+path+'"/></svg>'+label+'</h2>'+
+    '<div class="stats">'+ids.map(i=>'<div>'+(wide?'<div class="legend" style="--ink:'+inks[i]+'">'+names[i]+'</div>':'')+
+    '<b id="v'+i+'">—</b><small id="u'+i+'"></small></div>').join('')+'</div>'+
+    '<div class="plot"><canvas tabindex="0" aria-label="'+label+'"></canvas><output hidden></output></div>';
+  $('grid').append(card);
+  return {ids,canvas:card.querySelector('canvas'),tip:card.querySelector('output')};
+});
+$('zone').textContent='Местное время · '+Intl.DateTimeFormat().resolvedOptions().timeZone;
+const fmt = new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2});
+const stamp = t=>new Date(t*1000).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit'});
+const clock = t=>new Date(t*1000).toLocaleTimeString('ru-RU');
+let historyMode=false, period=0, rows=[], revision=0, socket, retry, watchdog;
+function status(text,ok=false){
+  $('status').textContent=text;
+  $('status').dataset.ok=ok;
+}
+function format(i,v){
+  if(v==null) return ['—',''];
+  if(i===0) return [fmt.format(v),'%'];
+  if(i>4) return [fmt.format(v),''];
+  const power=Math.min(5,Math.floor(Math.log(Math.max(1,v))/Math.log(1024)));
+  return [fmt.format(v/1024**power),['Б','КиБ','МиБ','ГиБ','ТиБ','ПиБ'][power]+(!historyMode&&i>=3?'/с':'')];
+}
+function render(values=[]){
+  for(let i=0;i<7;i++){
+    const [value,unit]=format(i,values[i]);
+    $('v'+i).textContent=value;
+    $('u'+i).textContent=unit;
+  }
+  cards.forEach(draw);
+}
+
+// Preserve peaks at screen resolution, but keep the exact observations for inspection.
+function draw(card){
+  const {canvas,ids,tip}=card;
+  const w=canvas.clientWidth,h=canvas.clientHeight,dpr=window.devicePixelRatio||1;
+  canvas.width=w*dpr; canvas.height=h*dpr;
+  const ctx=canvas.getContext('2d');
+  ctx.scale(dpr,dpr);
+  ctx.font='12px "Segoe UI",sans-serif';
+  tip.hidden=true;
+  const bottom=h-25, top=13, right=w-5;
+  const end=rows.at(-1)?.t||0, step=historyMode?steps[period]:1;
+  const start=historyMode?(rows[0]?.t||0):end-59;
+  const span=Math.max(step,end-start);
+  let max=[100,capacity.memory,capacity.disk][ids[0]];
+  if(max===undefined){
+    let peak=0;
+    for(const r of rows) for(const i of ids) peak=Math.max(peak,r.v[i]);
+    max=ids[0]===5?Math.max(2,Math.ceil(peak/2)*2):Math.max(2,peak*1.1);
+  }else if(historyMode || !max){
+    // Keep older samples visible if the machine's capacity has decreased.
+    max=Math.max(1,max||0);
+    for(const r of rows) max=Math.max(max,r.v[ids[0]]);
+  }
+  const labels=[max,max/2,0].map(n=>format(ids[0],n).join(' ').trim());
+  const left=10+Math.max(...labels.map(t=>ctx.measureText(t).width));
+  const x=t=>left+(right-left)*(t-start)/span;
+  const y=v=>bottom-v/max*(bottom-top);
+  ctx.textAlign='right';
+  labels.forEach((text,j)=>{
+    const at=top+j*(bottom-top)/2;
+    ctx.fillStyle='#92a5bd';
+    if(rows.length) ctx.fillText(text,left-10,at+4);
+    ctx.strokeStyle='#29374b';ctx.beginPath();ctx.moveTo(left,at);ctx.lineTo(right,at);ctx.stroke();
+  });
+  const label=t=>span<86400?clock(t):new Date(t*1000).toLocaleDateString('ru-RU',{day:'2-digit',month:'2-digit',year:'2-digit'});
+  if(!rows.length) return;
+  for(const f of [0,.5,1]){
+    if((start===end&&f!==0)||(f===.5&&right-left<205)) continue;
+    ctx.textAlign=f===0?'left':f===1?'right':'center';
+    ctx.fillText(label(start+f*span),left+(right-left)*f,h-3);
+  }
+  for(const i of ids){
+    const ink=inks[i], fill=ctx.createLinearGradient(0,top,0,bottom);
+    fill.addColorStop(0,ink+'32');fill.addColorStop(1,ink+'04');
+    ctx.strokeStyle=ink;ctx.lineWidth=2;ctx.lineJoin='round';
+    if(ids[1]===i) ctx.setLineDash([6,4]);
+    let first=0,last=0;
+    const finish=()=>{
+      ctx.stroke();
+      if(last===first){
+        ctx.beginPath();ctx.arc(last,y(rows[index-1].v[i]),2.5,0,Math.PI*2);ctx.fillStyle=ink;
+      }else{
+        ctx.lineTo(last,bottom);ctx.lineTo(first,bottom);ctx.fillStyle=fill;
+      }
+      ctx.fill();
+    };
+    let index=0;
+    while(index<rows.length){
+      const r=rows[index], at=x(r.t);
+      if(!index || r.t-rows[index-1].t>step*2){
+        if(index) finish();
+        first=at;ctx.beginPath();ctx.moveTo(at,y(r.v[i]));
+      }
+      let low=r.v[i], high=low;
+      index++;
+      while(index<rows.length && Math.floor(x(rows[index].t))===Math.floor(at)){
+        low=Math.min(low,rows[index].v[i]); high=Math.max(high,rows[index].v[i]); index++;
+      }
+      ctx.lineTo(at,y(low)); if(high!==low) ctx.lineTo(at,y(high));
+      last=at;
+    }
+    finish();
+    ctx.beginPath();ctx.arc(x(end),y(rows.at(-1).v[i]),3.3,0,Math.PI*2);ctx.fillStyle=ink;ctx.fill();
+  }
+  function inspect(index){
+    const r=rows[index];
+    card.index=index;
+    tip.textContent=[stamp(r.t),...ids.map(i=>names[i]+'   '+format(i,r.v[i]).join(' '))].join('\n');
+    tip.hidden=false;
+    const at=x(r.t);
+    tip.style.left=Math.max(0,at+tip.offsetWidth+10>w?at-tip.offsetWidth-8:at+8)+'px';
+  }
+  canvas.onpointermove=event=>{
+    if(!rows.length) return;
+    const t=start+span*(event.offsetX-left)/(right-left);
+    let lo=0,hi=rows.length-1;
+    while(lo<hi){
+      const mid=(lo+hi)>>1;
+      if(rows[mid].t<t) lo=mid+1; else hi=mid;
+    }
+    if(lo && t-rows[lo-1].t<rows[lo].t-t) lo--;
+    if(Math.abs(x(rows[lo].t)-event.offsetX)<16) inspect(lo); else tip.hidden=true;
+  };
+  canvas.onkeydown=event=>{
+    if(!rows.length || !['ArrowLeft','ArrowRight'].includes(event.key)) return;
+    event.preventDefault();
+    inspect(Math.max(0,Math.min(rows.length-1,(tip.hidden?rows.length:card.index)+(event.key==='ArrowRight'?1:-1))));
+  };
+  canvas.onpointerleave=canvas.onblur=()=>tip.hidden=true;
+}
+
+async function archive(id){
+  status('Чтение истории…');
+  $('info').textContent='';
+  $('note').textContent='За период показаны средние значения, для трафика — сумма байтов.';
+  try {
+    const data=$('history-v1').textContent.trim().split(/\r?\n/)[period];
+    const bytes=Uint8Array.from(atob(data),c=>c.charCodeAt(0));
+    const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+    const view=new DataView(await new Response(stream).arrayBuffer());
+    if(id!==revision) return;
+    // Each 72-byte row has a time, sample count and seven sums (little-endian u64).
+    let count=0;
+    const totals=Array(7).fill(0);
+    for(let offset=0;offset<view.byteLength;offset+=72){
+      const read=k=>Number(view.getBigUint64(offset+8*k,true));
+      const n=read(1);
+      count+=n;
+      const v=totals.map((_,i)=>{
+        const value=read(i+2)/(i===0?100:1);
+        totals[i]+=value;
+        return i===3||i===4?value:value/n;
+      });
+      rows.push({t:read(0),v});
+    }
+    if(!count){status('Нет данных');return}
+    const step=steps[period];
+    status('Снимок за '+stamp(latest),true);
+    $('info').textContent=stamp(rows[0].t)+' — '+stamp(latest)+'   ·   Шаг '+step+' с';
+    render(totals.map((value,i)=>i===3||i===4?value:value/count));
+  }catch{
+    if(id===revision) status('Не удалось прочитать историю');
+  }
+}
+function connect(id){
+  if(id!==revision) return;
+  status('Подключение…');
+  if(!endpoint && !location.host){
+    status('Нет адреса сервера');
+    $('info').textContent='Для прямого эфира откройте страницу через HTTP или HTTPS.';
+    return;
+  }
+  const url=endpoint||((location.protocol==='https:'?'wss://':'ws://')+location.host+'/diagnostics');
+  let ws;
+  const disconnected=()=>{
+    if(id!==revision || ws!==socket) return;
+    clearTimeout(watchdog);
+    status('Нет связи · повтор через 5 с');
+    retry=setTimeout(()=>connect(id),5000);
+  };
+  try { ws=socket=new WebSocket(url); }
+  catch {status('Подключение недоступно');return}
+  const arm=()=>{
+    clearTimeout(watchdog);
+    watchdog=setTimeout(()=>ws.close(),6500);
+  };
+  arm();
+  ws.onclose=disconnected;
+  ws.onmessage=event=>{
+    if(id!==revision || ws!==socket) return;
+    const m=JSON.parse(event.data);
+    const v=[m.cpu,m.memory,m.disk,m.incoming,m.outgoing,m.players,m.rooms];
+    if(![m.time,...v].every(Number.isFinite)) return;
+    arm();
+    capacity=m.capacity||snapshotCapacity;
+    status('В сети',true);
+    $('info').textContent='Последняя минута   ·   Обновлено в '+clock(m.time);
+    rows=rows.filter(r=>r.t>m.time-60 && r.t<m.time);
+    rows.push({t:m.time,v});
+    render(v);
+  };
+}
+function show(past){
+  revision++; historyMode=past;
+  capacity=snapshotCapacity;
+  clearTimeout(retry);clearTimeout(watchdog);
+  if(socket){socket.close();socket=null}
+  $('ranges').hidden=!past;
+  $('now').setAttribute('aria-pressed',!past);
+  $('past').setAttribute('aria-pressed',past);
+  Array.from($('ranges').children).forEach((b,i)=>b.setAttribute('aria-pressed',i===period));
+  rows=[]; render();
+  if(past) archive(revision);
+  else{
+    $('info').textContent='Ожидание данных…';
+    $('note').textContent='Обновление каждую секунду · Трафик всех сетевых интерфейсов';
+    connect(revision);
+  }
+}
+$('now').onclick=()=>{if(historyMode) show(false)};
+$('past').onclick=()=>{if(!historyMode) show(true)};
+Array.from($('ranges').children).forEach((b,i)=>b.onclick=()=>{period=i;show(true)});
+window.onresize=()=>cards.forEach(draw);
+show(location.protocol==='file:' || location.hash==='#history');
+</script>
+</body>
+</html>

@@ -63,6 +63,25 @@ async fn cli_configuration_validation() -> Result<()> {
                 .success()
         );
     }
+    for url in [
+        "https://example.com",
+        "ws://user@example.com",
+        "wss://example.com/?secret=x",
+        "wss://example.com/#fragment",
+    ] {
+        assert!(
+            !run(
+                &[
+                    ("DIAGNOSTICS_HTML_PATH", "report.html"),
+                    ("DIAGNOSTICS_WS_URL", url)
+                ],
+                &[]
+            )
+            .await?
+            .status
+            .success()
+        );
+    }
     for (env, args) in [
         (
             vec![

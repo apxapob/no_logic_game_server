@@ -27,6 +27,8 @@ async fn auth_room_binary_session_roundtrip() -> Result<()> {
 }
 #[path = "cases/auth.rs"]
 mod auth;
+#[path = "cases/dashboard.rs"]
+mod dashboard;
 #[path = "cases/limits.rs"]
 mod limits;
 #[path = "cases/rooms.rs"]

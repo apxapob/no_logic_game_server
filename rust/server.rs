@@ -111,6 +111,33 @@ impl Server {
     pub fn stats(&self) -> Value {
         json!({"accounts":self.players.len(),"online":self.online(),"rooms":self.rooms.len(),"pendingConnections":self.connections.values().filter(|c|c.player.is_none()).count()})
     }
+    fn game_rooms_full(&self) -> bool {
+        let limit = self.config.n("maxGameRooms");
+        limit > 0 && self.rooms.len() >= limit
+    }
+    fn server_full(&self, cid: u64, limit: &str) {
+        self.diagnostics.event(
+            "protocol.error",
+            json!({"connectionId":cid,"code":"server_full","limit":limit}),
+        );
+        self.send_c(
+            cid,
+            json!({"method":"error","data":{"code":"server_full","text":"server_full","limit":limit}}),
+        );
+    }
+    fn reject_if_full(&self, cid: u64) -> bool {
+        let players = self.config.n("maxOnlinePlayers");
+        let limit = if self.game_rooms_full() {
+            "rooms"
+        } else if players > 0 && self.online() >= players {
+            "players"
+        } else {
+            return false;
+        };
+        self.server_full(cid, limit);
+        self.close(cid, 1013, "server_full");
+        true
+    }
     pub fn connected(
         &mut self,
         cid: u64,
@@ -144,6 +171,7 @@ impl Server {
                 abort,
             },
         );
+        self.reject_if_full(cid);
     }
     fn fits(&self, size: usize) -> bool {
         size <= self.config.n("maxPayloadBytes") && size + 10 <= self.config.n("maxBufferedBytes")
@@ -451,6 +479,11 @@ impl Server {
     }
     fn auth(&mut self, cid: u64, d: &Value) -> Result<()> {
         use subtle::ConstantTimeEq;
+        // Several sockets can finish the upgrade while a slot is still available.
+        // Check again on the state worker before mutating any account or room.
+        if self.reject_if_full(cid) {
+            return Ok(());
+        }
         self.expire();
         let created = d.get("playerId").is_none() && d.get("password").is_none();
         let id;
@@ -550,7 +583,7 @@ impl Server {
         }
         Ok(())
     }
-    fn enter(&mut self, p: &str, id: &str, password: &Value) -> Result<()> {
+    fn enter(&mut self, cid: u64, p: &str, id: &str, password: &Value) -> Result<()> {
         if let Some(room) = &self.players[p].room {
             self.err(
                 p,
@@ -568,6 +601,10 @@ impl Server {
             self.store.load(id, true)?
         };
         if let Some(r) = loaded {
+            if self.game_rooms_full() {
+                self.server_full(cid, "rooms");
+                return Ok(());
+            }
             self.rooms.insert(id.into(), r);
         }
         let Some(r) = self.rooms.get(id) else {
@@ -1155,7 +1192,9 @@ impl Server {
                 }
                 return Ok(());
             }
-            "enterRoom" => return self.enter(p, d["roomId"].as_str().unwrap(), &d["password"]),
+            "enterRoom" => {
+                return self.enter(cid, p, d["roomId"].as_str().unwrap(), &d["password"]);
+            }
             "leaveRoom" => return self.leave(p, false),
             "setPushDevice" => {
                 if !self.push {
@@ -1216,6 +1255,10 @@ impl Server {
                     self.err(p, "in_other_room");
                     return Ok(());
                 }
+                if self.game_rooms_full() {
+                    self.server_full(cid, "rooms");
+                    return Ok(());
+                }
                 if self.rooms.len() >= self.config.n("maxRooms") {
                     self.err(p, "limit_exceeded");
                     return Ok(());
@@ -1235,7 +1278,7 @@ impl Server {
                 let id = r.id.clone();
                 self.diagnostics.event("room.created", json!({"roomId":id}));
                 self.rooms.insert(id.clone(), r);
-                self.enter(p, &id, &d["password"])?;
+                self.enter(cid, p, &id, &d["password"])?;
                 self.lobby(json!({"method":"roomCreated","data":self.dto(&self.rooms[&id])}));
                 return Ok(());
             }

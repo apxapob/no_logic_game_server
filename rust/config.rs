@@ -20,6 +20,9 @@ impl Config {
             "sessionDirectory":"./sessions","sessionMaxBytes":1073741824,"maxSessionBytes":16777216});
         v["diagnosticsHtmlPath"] = json!("");
         v["diagnosticsWsUrl"] = json!("");
+        // Zero internally means unset. Explicit limits must be positive like other quotas.
+        v["maxGameRooms"] = json!(0);
+        v["maxOnlinePlayers"] = json!(0);
         for (k, value) in v.as_object_mut().unwrap() {
             let env_key = k.chars().fold(String::new(), |mut s, c| {
                 if c.is_uppercase() {

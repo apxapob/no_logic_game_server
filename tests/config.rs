@@ -40,6 +40,11 @@ async fn cli_configuration_validation() -> Result<()> {
         ("UDP_SEND_TIMEOUT_MS", vec!["0"]),
         ("UDP_RECEIVE_ERROR_BACKOFF_MS", vec!["0"]),
         ("MAX_CONNECTIONS", vec!["0", "-1", "3.5", "1x"]),
+        ("MAX_GAME_ROOMS", vec!["0", "-1", "1.5", "", "2147483648"]),
+        (
+            "MAX_ONLINE_PLAYERS",
+            vec!["0", "-1", "two", "", "2147483648"],
+        ),
         ("ALLOW_NO_ORIGIN", vec!["yes", "1", ""]),
         ("VERBOSE_LOGS", vec!["TRUE"]),
         ("MAX_SESSION_BYTES", vec!["2147483648"]),

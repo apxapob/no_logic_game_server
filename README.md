@@ -364,6 +364,8 @@ Options and matching environment variables (milliseconds unless noted):
 | maxConnectionsPerIp | MAX_CONNECTIONS_PER_IP | 32 |
 | maxAccounts | MAX_ACCOUNTS | 1024 |
 | maxRooms | MAX_ROOMS | 128 |
+| maxGameRooms | MAX_GAME_ROOMS | unset (no additional limit) |
+| maxOnlinePlayers | MAX_ONLINE_PLAYERS | unset (no additional limit) |
 | maxRoomPlayers | MAX_ROOM_PLAYERS | 16 |
 | maxMessagesPerSecond | MAX_MESSAGES_PER_SECOND | 120 |
 | maxConnectionsPerMinute | MAX_CONNECTIONS_PER_MINUTE | 60 per remote IP |
@@ -389,6 +391,25 @@ timeouts are configurable; see the [complete UDP settings table](docs/udp.md#tun
 Invalid numeric/boolean values are rejected; booleans are true/false. CLI `dev` and `delay=N` remain supported; NODE_ENV is not required. Unknown browser Origins, including literal `null`, are rejected; no-Origin native clients are permitted by default.
 
 Connection and per-IP attempt limits include raw TCP/HTTP transports, including health probes, not just authenticated WebSockets. Incomplete and keep-alive HTTP transports are also bounded by `authTimeoutMs`; reserve quota headroom for monitoring. Message rate is per connection. Delayed global/room-transition commands preserve order; queued room-scoped traffic is discarded if membership or session changes.
+
+Set either or both optional limits to positive integers. The server uses the same
+`rooms` and `online` counters as `/healthz`. Waiting and started rooms count.
+Offline accounts, saved rooms on disk and pending handshakes do not count.
+When either limit is reached, new game WebSockets (including reconnects) receive
+the following frame immediately after upgrade, followed by close code 1013.
+
+```json
+{"method":"error","data":{"code":"server_full","text":"server_full","limit":"rooms"}}
+```
+
+`limit` is `players` for the online player limit. If both limits are reached,
+`rooms` takes precedence. The server checks again at authentication. For example,
+with `MAX_GAME_ROOMS=15` and `MAX_ONLINE_PLAYERS=30`, opening room 15 prevents
+new connections even if only 15 people are online. Connected players may still
+enter existing rooms. Creating or restoring an extra room returns the same
+error without disconnecting the player. Admission resumes when both counts
+are below their configured limits. Health and diagnostics remain available.
+Existing resource limits such as `MAX_ROOMS` and `MAX_CONNECTIONS` still apply.
 
 Offline accounts expire after TTL. Explicit-ID `getPlayers` requests can return retained offline public DTOs until expiry; no-ID requests return only online players. Disconnect during a started match may preserve reconnect eligibility **only while another member remains active**. Without persistence, last active disconnect disposes the room and restarts lose in-memory accounts and rooms. Persistent games instead save their state for later recovery. State synchronization and owner handoff are the game's responsibility.
 

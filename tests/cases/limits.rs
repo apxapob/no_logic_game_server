@@ -16,6 +16,96 @@ async fn subset(c: &mut Client) -> Result<Value> {
 async fn raw(s: &Relay) -> Result<TcpStream> {
     Ok(TcpStream::connect(s.url.trim_start_matches("ws://").trim_end_matches('/')).await?)
 }
+
+async fn rejected(mut client: Client, limit: &str) -> Result<()> {
+    let first = tokio::time::timeout(WAIT, client.next_frame()).await??;
+    assert_eq!(
+        serde_json::from_str::<Value>(first.to_text()?)?,
+        json!({"method":"error","data":{"code":"server_full","text":"server_full","limit":limit}})
+    );
+    assert_eq!(client.closed().await?, 1013);
+    Ok(())
+}
+
+#[tokio::test]
+async fn online_capacity_checks_upgrade_and_pending_auth_then_reopens() -> Result<()> {
+    let mut s = Relay::start(json!({"maxOnlinePlayers":1})).await?;
+    let pending = Client::raw(&s.url, None).await?;
+    s.wait_snapshot(|v| v["stats"]["pendingConnections"] == 1)
+        .await?;
+    let mut a = Client::connect(&s.url).await?;
+    rejected(Client::raw(&s.url, None).await?, "players").await?;
+    pending.send("authenticate", json!({}))?;
+    rejected(pending, "players").await?;
+    a.barrier().await?;
+    assert_eq!(s.health().await?["accounts"], 1);
+    a.disconnect();
+    s.wait_snapshot(|v| v["stats"]["online"] == 0).await?;
+    let _next = Client::connect(&s.url).await?;
+    assert_eq!(s.health().await?["accounts"], 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn room_capacity_rejects_new_connections_but_preserves_players_and_monitoring() -> Result<()>
+{
+    let dir = Temp::new();
+    let mut s = Relay::start(json!({"maxGameRooms":1,"maxOnlinePlayers":4,
+        "diagnosticsHtmlPath":dir.0.join("report.html")}))
+    .await?;
+    let mut a = Client::connect(&s.url).await?;
+    let mut b = Client::connect(&s.url).await?;
+    let pending = Client::raw(&s.url, None).await?;
+    s.wait_snapshot(|v| v["stats"]["pendingConnections"] == 1)
+        .await?;
+    let room = a.room(json!({})).await?;
+    rejected(Client::raw(&s.url, None).await?, "rooms").await?;
+    pending.send("authenticate", a.account.clone())?;
+    rejected(pending, "rooms").await?;
+    b.error(
+        "createRoom",
+        json!({"name":"extra","maxPlayers":2}),
+        "server_full",
+    )
+    .await?;
+    b.enter(&room).await?;
+    let mut observer = Client::raw(&format!("{}diagnostics", s.url), None).await?;
+    let frame = tokio::time::timeout(WAIT, observer.next_frame()).await??;
+    assert!(serde_json::from_str::<Value>(frame.to_text()?)?["cpu"].is_number());
+    assert_eq!(s.health().await?["online"], 2);
+    b.send("leaveRoom", Value::Null)?;
+    b.barrier().await?;
+    a.send("leaveRoom", Value::Null)?;
+    a.barrier().await?;
+    assert_eq!(s.health().await?["rooms"], 0);
+    let _next = Client::connect(&s.url).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn restoring_a_saved_room_also_obeys_room_capacity() -> Result<()> {
+    let dir = Temp::new();
+    let s = Relay::start(json!({"maxGameRooms":1,"sessionDirectory":dir.0})).await?;
+    let mut a = Client::connect(&s.url).await?;
+    let mut b = Client::connect(&s.url).await?;
+    let room = a.room(json!({})).await?;
+    a.send(
+        "startGame",
+        json!({"fixedRoster":true,"hostMigration":true,"persistent":true}),
+    )?;
+    a.wait("gameStarted").await?;
+    a.send("leaveRoom", Value::Null)?;
+    a.barrier().await?;
+    b.room(json!({})).await?;
+    a.error("enterRoom", json!({"roomId":room["roomId"]}), "server_full")
+        .await?;
+    assert_eq!(s.health().await?["rooms"], 1);
+    b.send("leaveRoom", Value::Null)?;
+    b.barrier().await?;
+    a.enter(&room).await?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn accounts_rooms_and_capacity_limits_release() -> Result<()> {
     let mut s = Relay::start(json!({"maxAccounts":2,"maxRooms":1,"maxRoomPlayers":2})).await?;
